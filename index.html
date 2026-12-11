@@ -1853,7 +1853,12 @@ function loadOptionalModels(){
  var load=function(slot,apply){
   var uri=EMBEDDED_MODELS[slot];if(!uri){window.__secteur5Models[slot]="absent";return;}
   loader.load(uri,function(gltf){
-   try{apply(gltf.scene);window.__secteur5Models[slot]="ok";}
+   try{/* patch_perf2 : transmission PBR = scène rendue 2x, on la coupe */
+    gltf.scene.traverse(function(o){if(o.isMesh&&o.material){
+     (Array.isArray(o.material)?o.material:[o.material]).forEach(function(m){
+      if(m.transmission>0){m.transmission=0;m.transparent=true;
+       m.opacity=Math.min(m.opacity==null?1:m.opacity,0.4);m.needsUpdate=true;}});}});
+    apply(gltf.scene);window.__secteur5Models[slot]="ok";}
    catch(e){window.__secteur5Models[slot]="erreur";if(window.console)console.warn("Modèle "+slot+" ignoré",e);}
   },undefined,function(){window.__secteur5Models[slot]="echec";if(window.console)console.warn("Modèle "+slot+" introuvable, fallback procédural.");});
  };
