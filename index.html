@@ -12,7 +12,7 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;overflow:hidden;background:#070812;color:#e8f6ff;font-family:Rajdhani,"Segoe UI",system-ui,sans-serif;user-select:none;-webkit-user-select:none}
 #game{position:fixed;inset:0}
-#game canvas{display:block;touch-action:none}
+#game canvas{display:block;touch-action:none;width:100%!important;height:100%!important} /* patch_ecran */
 button,input{font-family:inherit}
 button{min-height:46px;cursor:pointer}
 .hidden{display:none!important}
@@ -463,8 +463,12 @@ function buildScene(){
 
  initPost();
  window.addEventListener("resize",function(){
-   camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();
-   renderer.setSize(innerWidth,innerHeight);
+   if(typeof postOnResize==="function")postOnResize();
+ });
+ document.addEventListener("fullscreenchange",function(){
+   if(typeof postOnResize==="function")postOnResize();
+ });
+ if(window.visualViewport)window.visualViewport.addEventListener("resize",function(){
    if(typeof postOnResize==="function")postOnResize();
  });
 }
@@ -486,15 +490,58 @@ function postStatus(){
   st.bloom=!!(postBloom&&postBloom.enabled&&postTier<3&&!postBroken);
   st.composer=!!(postComposer&&postTier<3&&!postBroken);
   st.pixelRatio=renderer?renderer.getPixelRatio():1;
+  st.inner=[innerWidth,innerHeight];
+  if(renderer){var c=renderer.domElement;
+    st.canvas=[c.width,c.height,c.clientWidth,c.clientHeight];}
+  st.rt=postComposer?[postComposer.renderTarget1.width,
+    postComposer.renderTarget1.height]:null;
+}
+var postSyncT=0;
+function postExpectedPr(){
+  var dpr=window.devicePixelRatio||1;
+  return [Math.min(dpr,1.75),Math.min(dpr,1.5),1.15,1][postTier];
+}
+function postSyncSize(){
+  /* patch_ecran : renderer + composer + passes + caméra, toujours ensemble.
+     RT composer en pixels entiers = buffer canvas, style CSS 100%. */
+  var w=innerWidth,h=innerHeight;
+  if(!w||!h||!renderer)return;
+  var pr=postExpectedPr();
+  var bw=Math.max(1,Math.floor(w*pr)),bh=Math.max(1,Math.floor(h*pr));
+  try{
+    renderer.setPixelRatio(pr);
+    renderer.setSize(w,h,false);
+    if(camera){camera.aspect=w/h;camera.updateProjectionMatrix();}
+    if(postComposer){
+      postComposer.setPixelRatio(1);
+      postComposer.setSize(bw,bh);
+    }
+  }catch(e){if(window.console)console.warn("Post: synchro taille ignorée",e);}
+  postStatus();
+}
+function postCheckSize(now){
+  /* patch_ecran : si fenêtre/DPR ont changé sans resize fiable, on guérit. */
+  if(now-postSyncT<500)return;
+  postSyncT=now;
+  if(!renderer||!innerWidth||!innerHeight)return;
+  var pr=postExpectedPr();
+  var bw=Math.floor(innerWidth*pr),bh=Math.floor(innerHeight*pr);
+  var c=renderer.domElement;
+  /* clientWidth non testé : le CSS 100% le garantit, et un écart permanent
+     ferait resynchroniser en boucle. Buffer + RT + DPR suffisent. */
+  var bad=Math.abs(renderer.getPixelRatio()-pr)>0.001||
+    c.width!==bw||c.height!==bh;
+  if(!bad&&postComposer&&
+     (Math.round(postComposer.renderTarget1.width)!==bw||
+      Math.round(postComposer.renderTarget1.height)!==bh))bad=true;
+  if(bad)postSyncSize();
 }
 function postSetTier(t){
   postTier=Math.max(0,Math.min(3,Math.round(t)));
   var dpr=window.devicePixelRatio||1;
   var pr=[Math.min(dpr,1.75),Math.min(dpr,1.5),1.15,1][postTier];
   try{
-    renderer.setPixelRatio(pr);
-    renderer.setSize(innerWidth,innerHeight);
-    if(postComposer){postComposer.setPixelRatio(pr);postComposer.setSize(innerWidth,innerHeight);}
+    postSyncSize();
     if(postBloom)postBloom.enabled=postTier<2;
     if(postSun){
       var want=[2048,1024,1024,512][postTier];
@@ -607,9 +654,7 @@ function initPost(){
   }
   postStatus();
 }
-function postOnResize(){
-  try{if(postComposer)postComposer.setSize(innerWidth,innerHeight);}catch(e){}
-}
+function postOnResize(){postSyncSize();}
 function postAutoQuality(now){
   var dtS=postLastT?Math.min(0.25,(now-postLastT)/1000):0.016;
   if(postLastT){
@@ -630,7 +675,9 @@ function postAutoQuality(now){
   postStatus();
 }
 function renderFramePost(){
-  postAutoQuality(performance.now());
+  var nowMs=performance.now();
+  postCheckSize(nowMs);
+  postAutoQuality(nowMs);
   if(postComposer&&!postBroken&&postTier<3){
     try{postComposer.render();return;}
     catch(e){
