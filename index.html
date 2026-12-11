@@ -2224,7 +2224,7 @@ function cyberBuildRain(){
    " p.y=mod(seed.y*26.0-uTime*fall,26.0)+uCam.y-2.5;",
    " p.x+=aEnd*0.16;p.z+=aEnd*0.07;p.y+=aEnd*0.55;",
    " float d=distance(p,uCam);",
-   " vA=smoothstep(24.0,7.0,d)*smoothstep(0.6,2.2,d);",
+   " vA=(1.0-smoothstep(7.0,24.0,d))*smoothstep(0.6,2.2,d);",
    " gl_Position=projectionMatrix*viewMatrix*vec4(p,1.0);}"].join("\n"),
   fragmentShader:[
    "uniform float uFlash;varying float vA;",
@@ -2255,7 +2255,7 @@ function cyberBuildRain(){
    " p.y=0.05;",
    " float cyc=fract(uTime*0.85+aPhase);",
    " float d=max(distance(p,uCam),1.0);",
-   " vA=(1.0-cyc)*smoothstep(22.0,8.0,d);",
+   " vA=(1.0-cyc)*(1.0-smoothstep(8.0,22.0,d));",
    " gl_PointSize=clamp((3.0+cyc*15.0)*10.0/d,1.0,26.0);",
    " gl_Position=projectionMatrix*viewMatrix*vec4(p,1.0);",
    " vA*=step(0.02,cyc);}"].join("\n"),
@@ -2263,7 +2263,7 @@ function cyberBuildRain(){
    "varying float vA;",
    "void main(){",
    " float d=length(gl_PointCoord-vec2(0.5))*2.0;",
-   " float ring=smoothstep(0.22,0.0,abs(d-0.72));",
+   " float ring=1.0-smoothstep(0.0,0.22,abs(d-0.72));",
    " gl_FragColor=vec4(vec3(0.6,0.8,1.0),ring*vA*0.5);}"].join("\n")});
  cyberSplash=new THREE.Points(sgeo,smat);
  cyberSplash.frustumCulled=false;cyberSplash.renderOrder=7;
@@ -2287,8 +2287,8 @@ function cyberMistMat(seed){
    "void main(){",
    " vec2 p=vUv*vec2(6.0,2.2)+uSeed+vec2(uTime*0.045,uTime*0.008);",
    " float n=noise(p)*0.65+noise(p*2.3)*0.35;",
-   " float edge=smoothstep(0.0,0.25,vUv.x)*smoothstep(1.0,0.75,vUv.x)"+
-   "*smoothstep(0.0,0.35,vUv.y)*smoothstep(1.0,0.55,vUv.y);",
+   " float edge=smoothstep(0.0,0.25,vUv.x)*(1.0-smoothstep(0.75,1.0,vUv.x))"+
+   "*smoothstep(0.0,0.35,vUv.y)*(1.0-smoothstep(0.55,1.0,vUv.y));",
    " float a=smoothstep(0.42,0.85,n)*edge*0.20;",
    " gl_FragColor=vec4(vec3(0.45,0.55,0.85),a);}"].join("\n")});
 }
@@ -2380,7 +2380,7 @@ function cyberBuildHolos(){
     "void main(){",
     " vec4 c=texture2D(uMap,vUv);",
     " float scan=0.78+0.22*sin(vUv.y*260.0-uTime*9.0);",
-    " float band=smoothstep(0.06,0.0,abs(fract(vUv.y-uTime*0.07)-0.5)-0.44);",
+    " float band=1.0-smoothstep(0.0,0.06,abs(fract(vUv.y-uTime*0.07)-0.5)-0.44);",
     " float a=(0.32+max(c.r,max(c.g,c.b))*0.75)*scan*uFlick;",
     " gl_FragColor=vec4(c.rgb*(1.5+band*0.9),a*0.62);}"].join("\n")});
   var g=new THREE.Group();g.position.set(d.x,d.y,d.z);
@@ -2678,6 +2678,7 @@ function cyberApplyPost(){
      " c*=1.0-0.38*smoothstep(0.42,0.92,dist);", /* vignette */
      " c+=(hash(vUv*vec2(1920.0,1080.0)+fract(uTime)*7.13)-0.5)*0.035;",
      " gl_FragColor=vec4(c,1.0);}"].join("\n")});
+    postGrade.uniforms=postGrade.material.uniforms; /* ShaderPass ecrit tDiffuse dans pass.uniforms : sans ca, texture noire */
    window.__secteur5Cyber.postGrade=
     "bloom 0.68/0.72/0.80 + grade nuit + CA + grain";
   }
