@@ -154,7 +154,7 @@ body.touch #ammoBox{bottom:calc(296px + max(env(safe-area-inset-bottom,0px),var(
       <div><b>1 / 2</b> AR-5 / P-9</div><div><b>R</b> recharger</div>
       <div><b>TAB</b> classement</div><div><b>M</b> son · <b>ÉCHAP</b> pause</div>
     </div>
-    <div class="foot">Envoie le lien public de cette page à Manek, Maxence, René et Christian, crée un salon, puis donne-leur le code à 6 caractères. Aucun compte nécessaire : la partie se joue en direct entre vos navigateurs, l'hôte doit rester connecté. Modèles Blender .glb acceptés (voir assets/models). <b>Version bande2-20261211</b> — si tu ne vois pas ce numéro, recharge avec Cmd+Maj+R.</div>
+    <div class="foot">Envoie le lien public de cette page à Manek, Maxence, René et Christian, crée un salon, puis donne-leur le code à 6 caractères. Aucun compte nécessaire : la partie se joue en direct entre vos navigateurs, l'hôte doit rester connecté. Modèles Blender .glb acceptés (voir assets/models). <b>Version bande3-20261211</b> — si tu ne vois pas ce numéro, recharge avec Cmd+Maj+R.</div>
   </div>
 </div>
 
@@ -479,8 +479,8 @@ function buildScene(){
    Fallback total vers le rendu direct si quoi que ce soit échoue. */
 var postComposer=null,postBloom=null,postGrade=null,postSun=null,postEnvTex=null;
 var postTier=0,postFps=60,postLastT=0,postWarmT=0,postEvalT=0,postGoodT=0,postBroken=false;
-window.__secteur5Version="bande2-20261211";
-window.__secteur5Post={state:"init",version:"bande2-20261211",tier:0,fps:0,bloom:false,composer:false,
+window.__secteur5Version="bande3-20261211";
+window.__secteur5Post={state:"init",version:"bande3-20261211",tier:0,fps:0,bloom:false,composer:false,
   environment:"absent",pixelRatio:1,
   setTier:function(t){postSetTier(t);},
   refreshEnvironment:function(){return postBuildEnvironment(true);}};
@@ -498,6 +498,25 @@ function postStatus(){
     postComposer.renderTarget1.height]:null;
   if(renderer&&renderer.getViewport){var vp=renderer.getViewport(new THREE.Vector4());
     st.viewport=[vp.x,vp.y,vp.z,vp.w];st.scissorTest=renderer.getScissorTest();}
+  /* patch_bande3 : tout ce qu'il faut pour diagnostiquer en une capture */
+  st.dpr=window.devicePixelRatio||1;
+  st.ua=navigator.userAgent;
+  if(renderer){var r=renderer.domElement.getBoundingClientRect();
+    st.canvasRect=[Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height)];
+    var db=renderer.getDrawingBufferSize(new THREE.Vector2());
+    st.drawingBuffer=[db.x,db.y];
+    try{var gl=renderer.getContext();
+      st.glViewport=Array.prototype.slice.call(gl.getParameter(gl.VIEWPORT));
+      st.glScissor=Array.prototype.slice.call(gl.getParameter(gl.SCISSOR_BOX));
+    }catch(e){}
+  }
+  if(postComposer){
+    st.composerSize=[postComposer._width,postComposer._height,postComposer._pixelRatio];
+    st.rt2=[postComposer.renderTarget2.width,postComposer.renderTarget2.height];
+    if(postBloom&&postBloom.renderTargetBright)
+      st.bloomRt=[postBloom.renderTargetBright.width,postBloom.renderTargetBright.height];
+  }
+  st.probe=postProbeInfo;
 }
 var postSyncT=0;
 function postExpectedPr(){
@@ -515,23 +534,22 @@ function postSyncSize(){
     /* patch_bande : la taille AFFICHÉE est forcée en inline, jamais
        laissée à un CSS en cache ou à un style gelé. */
     var cv=renderer.domElement;
+    /* patch_bande3 : % du conteneur, pas de vw/dvh (quirks Safari). */
     cv.style.position="fixed";cv.style.left="0";cv.style.top="0";
-    cv.style.width="100vw";cv.style.height="100vh";cv.style.height="100dvh";
+    cv.style.width="100%";cv.style.height="100%";
     renderer.setPixelRatio(pr);
     renderer.setSize(w,h,false);
     renderer.setViewport(0,0,w,h);
     renderer.setScissorTest(false);
     if(camera){camera.aspect=w/h;camera.updateProjectionMatrix();}
     if(postComposer){
-      postComposer.setPixelRatio(1);
-      if(Math.round(postComposer.renderTarget1.width)!==bw||
-         Math.round(postComposer.renderTarget1.height)!==bh){
-        /* RT recréés plutôt que redimensionnés : Safari/Metal peut
-           garder un stockage périmé après setSize sur HalfFloat. */
-        postComposer.reset(new THREE.WebGLRenderTarget(bw,bh,
-          {type:THREE.HalfFloatType}));
-        postComposer.passes.forEach(function(p){p.setSize(bw,bh);});
-      }else postComposer.setSize(bw,bh);
+      /* patch_bande3 : sizing en UNE opération déterministe.
+         setPixelRatio() du composer redimensionne avec un _width
+         périmé et reset() ne met pas à jour _width/_pixelRatio
+         (bundle r186 lu) : on force _pixelRatio sans effet de bord,
+         puis setSize(bw,bh) met RT + passes + _width d'accord. */
+      postComposer._pixelRatio=1;
+      postComposer.setSize(bw,bh);
     }
   }catch(e){if(window.console)console.warn("Post: synchro taille ignorée",e);}
   postStatus();
@@ -700,6 +718,55 @@ function postAutoQuality(now){
   }else postGoodT=0;
   postStatus();
 }
+/* patch_bande3 : filet de sécurité bande noire.
+   Sonde les pixels réellement affichés, moitié droite, en partie.
+   Noir pur partout 3 sondes de suite = signature de la bande :
+   bascule rendu direct (sans composer), puis forçage px si besoin. */
+var postProbeInfo={samples:null,blackStreak:0,mode:"composer",fallbackReason:null,checks:0};
+var postProbeT=0,postProbeWarm=0,postDirectBlackStreak=0;
+function postProbeBlack(now){
+  if(typeof phase==="undefined"||phase!=="playing")return;
+  if(now-postProbeT<700)return;
+  postProbeT=now;
+  if(postProbeWarm<3){postProbeWarm++;return;}
+  if(!renderer)return;
+  try{
+    var gl=renderer.getContext(),c=renderer.domElement;
+    var px=new Uint8Array(4),samples=[],allBlack=true;
+    [0.3,0.5,0.7,0.9].forEach(function(fx){
+      [0.3,0.5,0.7].forEach(function(fy){
+        gl.readPixels(Math.floor(c.width*fx),Math.floor(c.height*fy),1,1,
+          gl.RGBA,gl.UNSIGNED_BYTE,px);
+        samples.push([px[0],px[1],px[2]]);
+        if(px[0]>1||px[1]>1||px[2]>1)allBlack=false;
+      });
+    });
+    postProbeInfo.samples=samples;postProbeInfo.checks++;
+    if(!allBlack){postProbeInfo.blackStreak=0;postDirectBlackStreak=0;return;}
+    if(!postBroken){
+      postProbeInfo.blackStreak++;
+      if(postProbeInfo.blackStreak>=3){
+        postBroken=true;
+        postProbeInfo.mode="direct";
+        postProbeInfo.fallbackReason="bande noire détectée par sonde pixel, composer coupé";
+        window.__secteur5Post.state="fallback-bande";
+        if(window.console)console.warn("Post: bande noire détectée, rendu direct");
+        postSyncSize();postStatus();
+      }
+    }else{
+      postDirectBlackStreak++;
+      if(postDirectBlackStreak===3){
+        /* même le direct est noir à droite : forcer le style en px */
+        postProbeInfo.fallbackReason="direct encore noir, style canvas forcé en px";
+        var cv=renderer.domElement;
+        cv.style.width=innerWidth+"px";cv.style.height=innerHeight+"px";
+        renderer.setSize(innerWidth,innerHeight,false);
+        renderer.setViewport(0,0,innerWidth,innerHeight);
+        postStatus();
+      }
+    }
+  }catch(e){postProbeInfo.fallbackReason="sonde en échec: "+e;}
+}
 function renderFramePost(){
   var nowMs=performance.now();
   postCheckSize(nowMs);
@@ -708,7 +775,7 @@ function renderFramePost(){
     renderer.setScissorTest(false);}
   postAutoQuality(nowMs);
   if(postComposer&&!postBroken&&postTier<3){
-    try{postComposer.render();return;}
+    try{postComposer.render();postProbeBlack(nowMs);return;}
     catch(e){
       postBroken=true;
       window.__secteur5Post.state="fallback";
@@ -717,6 +784,7 @@ function renderFramePost(){
     }
   }
   renderer.render(scene,camera);
+  postProbeBlack(nowMs); /* patch_bande3 */
 }
 /* ================= FIN POST-PROCESSING (patch_post) ================= */
 
@@ -1543,9 +1611,9 @@ function hostDisconnected(){
  players.forEach(function(p){if(p.avatar)p.avatar.visible=false;});
 }
 </script>
-<script src="decor-data-1.js?v=bande2-20261211"></script>
-<script src="decor-data-2.js?v=bande2-20261211"></script>
-<script src="decor-data-3.js?v=bande2-20261211"></script>
+<script src="decor-data-1.js?v=bande3-20261211"></script>
+<script src="decor-data-2.js?v=bande3-20261211"></script>
+<script src="decor-data-3.js?v=bande3-20261211"></script>
 <script>
 /* ================= INTERFACE / FLUX ================= */
 function showGameUI(){
