@@ -240,7 +240,7 @@ function addSolid(x,z,w,d,top){solids.push({minX:x-w/2,maxX:x+w/2,minZ:z-d/2,max
 
 function buildScene(){
  renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:"high-performance"});
- renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+ renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.5)); /* patch_perf */
  renderer.setSize(innerWidth,innerHeight);
  renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
  renderer.outputColorSpace=THREE.SRGBColorSpace;
@@ -258,7 +258,7 @@ function buildScene(){
  buildCyberpunk(); /* ambiance Night City, fallback interne */
  var sun=new THREE.DirectionalLight(0xffb37a,2.3);
  sun.position.set(-38,46,-24);sun.castShadow=true;
- sun.shadow.mapSize.set(2048,2048);sun.shadow.bias=-0.0004;sun.shadow.normalBias=0.03;
+ sun.shadow.mapSize.set(1024,1024);sun.shadow.bias=-0.0004;sun.shadow.normalBias=0.03;
  sun.shadow.camera.left=-50;sun.shadow.camera.right=50;sun.shadow.camera.top=50;sun.shadow.camera.bottom=-50;sun.shadow.camera.far=150;
  scene.add(sun);
  var coreLight=new THREE.PointLight(0x00e5ff,2.2,42,1.4);coreLight.position.set(0,6,0);scene.add(coreLight);
@@ -458,7 +458,6 @@ function buildScene(){
    box(g,0.85,0.3,0.3,0,1.05,0,green);box(g,0.3,0.85,0.3,0,1.05,0,green);
    var halo=new THREE.Mesh(new THREE.TorusGeometry(0.85,0.05,8,32),green);
    halo.rotation.x=Math.PI/2;halo.position.y=0.18;g.add(halo);
-   var light=new THREE.PointLight(0x2eff8a,0.9,7,1.8);light.position.y=1.2;g.add(light);
    pickupMeshes.push({group:g,x:p.x,z:p.z,active:true,respawnAt:0});
  });
 
@@ -491,20 +490,22 @@ function postStatus(){
 function postSetTier(t){
   postTier=Math.max(0,Math.min(3,Math.round(t)));
   var dpr=window.devicePixelRatio||1;
-  var pr=[Math.min(dpr,2),Math.min(dpr,1.5),1.25,1][postTier];
+  var pr=[Math.min(dpr,1.75),Math.min(dpr,1.5),1.15,1][postTier];
   try{
     renderer.setPixelRatio(pr);
     renderer.setSize(innerWidth,innerHeight);
     if(postComposer){postComposer.setPixelRatio(pr);postComposer.setSize(innerWidth,innerHeight);}
     if(postBloom)postBloom.enabled=postTier<2;
     if(postSun){
-      var want=postTier<3?2048:1024;
+      var want=[2048,1024,1024,512][postTier];
       if(postSun.shadow.mapSize.x!==want){
         postSun.shadow.mapSize.set(want,want);
         if(postSun.shadow.map){postSun.shadow.map.dispose();postSun.shadow.map=null;}
       }
     }
   }catch(e){if(window.console)console.warn("Post: palier ignoré",e);}
+  try{localStorage.setItem("s5tier",postTier);}catch(e){}
+  if(typeof cyberSetTier==="function")try{cyberSetTier(postTier);}catch(e){}
   postStatus();
 }
 function postEnvScene(){
@@ -576,7 +577,7 @@ function initPost(){
     postComposer=new THREE.EffectComposer(renderer);
     postComposer.addPass(new THREE.RenderPass(scene,camera));
     postBloom=new THREE.UnrealBloomPass(
-      new THREE.Vector2(innerWidth,innerHeight),0.50,0.60,0.90);
+      new THREE.Vector2(innerWidth/2,innerHeight/2),0.50,0.60,0.90);
     postComposer.addPass(postBloom);
     postGrade=new THREE.ShaderPass({
       uniforms:{tDiffuse:{value:null}},
@@ -595,7 +596,9 @@ function initPost(){
       ].join("\n")});
     postComposer.addPass(postGrade);
     postComposer.addPass(new THREE.OutputPass()); /* ACES + sRGB, en dernier */
-    postSetTier(0);
+    var savedTier=1;try{var st=parseInt(localStorage.getItem("s5tier"),10);
+      if(st>=0&&st<=3)savedTier=st;}catch(e){}
+    postSetTier(savedTier);
     window.__secteur5Post.state="ok";
   }catch(e){
     postBroken=true;postComposer=null;postBloom=null;
@@ -608,21 +611,21 @@ function postOnResize(){
   try{if(postComposer)postComposer.setSize(innerWidth,innerHeight);}catch(e){}
 }
 function postAutoQuality(now){
+  var dtS=postLastT?Math.min(0.25,(now-postLastT)/1000):0.016;
   if(postLastT){
     var fps=1000/Math.max(1,now-postLastT);
-    postFps=postFps*0.92+Math.min(fps,240)*0.08;
+    postFps=postFps*0.90+Math.min(fps,240)*0.10;
   }
   postLastT=now;
-  if(postWarmT<4){postWarmT+=1/60;return;} /* laisse les GLB charger */
-  postEvalT+=1/60;
-  if(postEvalT<2)return;
+  if(postWarmT<2.5){postWarmT+=dtS;return;} /* laisse les GLB charger */
+  postEvalT+=dtS;
+  if(postEvalT<1.5)return;
   postEvalT=0;
-  if(postFps<30&&postTier<3){postSetTier(postTier<2?2:3);postGoodT=0;}
-  else if(postFps<38&&postTier<2){postSetTier(2);postGoodT=0;}
-  else if(postFps<47&&postTier<1){postSetTier(1);postGoodT=0;}
-  else if(postFps>58&&postTier>0){
-    postGoodT+=2;
-    if(postGoodT>=12){postSetTier(postTier-1);postGoodT=0;}
+  if(postFps<35&&postTier<3){postSetTier(3);postGoodT=0;}
+  else if(postFps<50&&postTier<3){postSetTier(postTier+1);postGoodT=0;}
+  else if(postFps>59&&postTier>0){
+    postGoodT+=1.5;
+    if(postGoodT>=20){postSetTier(postTier-1);postGoodT=0;}
   }else postGoodT=0;
   postStatus();
 }
@@ -1763,6 +1766,7 @@ function animateAvatars(dt){
   }
  });
 }
+var hudT=1;
 function loop(){
  requestAnimationFrame(loop);
  var dt=Math.min(clock.getDelta(),0.05);
@@ -1804,7 +1808,7 @@ function loop(){
    viewGroup.rotation.y=cyberSway.x;
    viewGroup.rotation.z=reloadDip*0.3+cyberSway.x*0.6;
    if(gunAR.userData.mag)gunAR.userData.mag.position.y=(gunAR.userData.magBaseY!=null?gunAR.userData.magBaseY:-0.19)-reloadDip*0.16;
-   updateHUD();
+   hudT+=dt;if(hudT>0.066){hudT=0;updateHUD();}
   }
   updateSky(dt);renderFramePost();
  }catch(err){
@@ -2018,7 +2022,7 @@ function updateSky(dt){
    hologrammes, drones, véhicules volants, vapeur, searchlights.
    Simulation navigateur (pas REDengine). Fallback total si échec. */
 var cyberGroup=null,cyberT=0,cyberTier=0,cyberFps=60,cyberLastNow=0;
-var cyberEvalT=0,cyberGoodT=0,cyberWarmT=0,cyberAuto=true,cyberBroken=false;
+var cyberEvalT=0,cyberGoodT=0,cyberWarmT=0,cyberAuto=false,cyberBroken=false;
 var cyberRain=null,cyberRainUniforms=null,cyberSplash=null,cyberMist=[];
 var cyberSigns=[],cyberHolos=[],cyberVehicles=[],cyberDrones=[],cyberSteam=[];
 var cyberSearch=[],cyberFx=[],cyberTrails=[],cyberSignLights=[];
@@ -2046,7 +2050,7 @@ function cyberSetTier(t){
  try{
   if(cyberRain)cyberRain.geometry.setDrawRange(0,CYBER_RAIN[cyberTier]*2);
   if(cyberSplash)cyberSplash.visible=cyberTier<2;
-  cyberMist.forEach(function(m){m.visible=cyberTier<3;});
+  cyberMist.forEach(function(m){m.visible=cyberTier<2;});
   cyberSteam.forEach(function(p,i){p.s.visible=cyberTier<2||i%3===0;});
   cyberTrails.forEach(function(m){m.visible=cyberTier<2;});
   cyberSearch.forEach(function(m){m.visible=cyberTier<3;});
@@ -2294,7 +2298,7 @@ function cyberMistMat(seed){
 }
 function cyberBuildMist(){
  var A=ARENA;
- for(var i=0;i<3;i++){
+ for(var i=0;i<1;i++){
   var h=new THREE.Mesh(new THREE.PlaneGeometry(A*2.1,A*2.1),
    cyberMistMat(i*7.3));
   h.rotation.x=-Math.PI/2;h.position.y=0.55+i*0.75;
@@ -2331,12 +2335,16 @@ function cyberBuildSigns(){
   sm.color.setRGB(1.55,1.55,1.55); /* HDR : dépasse le seuil bloom */
   var plane=new THREE.Mesh(new THREE.PlaneGeometry(2.3,11.2),sm);
   plane.position.set(0,7.6,0.0);g.add(plane);
-  var light=new THREE.PointLight(d.hex,95,40,1.9);
-  var dirx=-d.x,dirz=-d.z,dl=Math.hypot(dirx,dirz)||1;
-  light.position.set(d.x+dirx/dl*3.2,7.4,d.z+dirz/dl*3.2);
-  light.userData.base=95;
-  cyberGroup.add(g);cyberGroup.add(light);
-  cyberSignLights.push(light);
+  var light=null;
+  if(i%2===0){ /* 2 enseignes éclairent vraiment, les autres brillent */
+   light=new THREE.PointLight(d.hex,95,40,1.9);
+   var dirx=-d.x,dirz=-d.z,dl=Math.hypot(dirx,dirz)||1;
+   light.position.set(d.x+dirx/dl*3.2,7.4,d.z+dirz/dl*3.2);
+   light.userData.base=95;
+   cyberGroup.add(light);
+   cyberSignLights.push(light);
+  }
+  cyberGroup.add(g);
   cyberSigns.push({mat:sm,light:light,flicker:d.flicker,phase:i*1.7});
  });
  /* écrans géants diagonaux */
@@ -2585,6 +2593,7 @@ function cyberWetScan(){
   scene.traverse(function(o){
    if(!o.isMesh||!o.material||cyberWetSeen[o.uuid])return;
    if(cyberGroup&&o.parent===cyberGroup)return;
+   cyberWetSeen[o.uuid]=1; /* examiné une fois, jamais re-mesuré */
    var bb=new THREE.Box3().setFromObject(o);
    var sx=bb.max.x-bb.min.x,sz=bb.max.z-bb.min.z,sy=bb.max.y-bb.min.y;
    if(sx>24&&sz>24&&sy<2.5&&bb.min.y>-1.2&&bb.max.y<2.2){
@@ -2753,7 +2762,7 @@ function buildCyberpunk(){
   cyberBuildCables();
   cyberBuildWet();
   cyberWrapFx();
-  cyberSetTier(0);
+  cyberSetTier(typeof postTier!=="undefined"?postTier:1);
   window.__secteur5Cyber.state="ok";
   cyberStatus();
  }catch(e){
@@ -2926,8 +2935,7 @@ function updateCyberpunk(dt){
   if(cyberWetT>2&&cyberT<30){cyberWetT=0;cyberWetScan();}
   /* audio ambiance : vérifié 2x/s, respecte M */
   cyberAudioT+=dt;
-  if(cyberAudioT>0.5){cyberAudioT=0;cyberAudioUpdate();}
-  cyberStatus();
+  if(cyberAudioT>0.5){cyberAudioT=0;cyberAudioUpdate();cyberStatus();}
  }catch(e){
   cyberBroken=true;
   window.__secteur5Cyber.state="fallback";
@@ -2971,13 +2979,13 @@ function loadDecorExtra(loader,hide){
   scene.traverse(function(o){if(o.name==="Decor_sol")o.visible=false;});
  });
  load("vegetation",false,function(m){decorAddSolids([[-36.2, -36.2, 1.8, 1.8, 0.65], [36.2, 36.2, 1.8, 1.8, 0.65], [-36.2, 36.2, 1.8, 1.8, 0.65], [36.2, -36.2, 1.8, 1.8, 0.65], [-36.9, -17, 1.8, 1.8, 0.65], [36.9, 17, 1.8, 1.8, 0.65], [17, -36.9, 1.8, 1.8, 0.65], [-17, 36.9, 1.8, 1.8, 0.65], [-36.9, 24, 1.8, 1.8, 0.65], [36.9, -24, 1.8, 1.8, 0.65]]);});
- load("arbres",true,function(m){
+ load("arbres",false,function(m){
   /* bacs d'arbres coins = doublon des jardinières végétation : masqués,
      les arbres se posent dans les bacs végétation */
   m.traverse(function(o){if(o.name==="Arbres_jardinieres"||o.name==="Arbres_jardinieres_rim")o.visible=false;});
   decorAddSolids([[-36.2, -36.2, 0.9, 0.9, 4], [36.2, 36.2, 0.9, 0.9, 4], [-36.2, 36.2, 0.9, 0.9, 4], [36.2, -36.2, 0.9, 0.9, 4]]);
  });
- load("propsExtension",true,function(m){decorAddSolids([[-18, 35, 2.2, 2.2, 4.4], [-15.7, 35, 2.2, 2.2, 2.2], [16, 35, 2.4, 2.4, 2.4], [20.5, 33.8, 2, 2, 2], [18, -35, 2.2, 2.2, 4.4], [15.7, -35, 2.2, 2.2, 2.2], [-16, -35, 2.4, 2.4, 2.4], [-20.5, -33.8, 2, 2, 2], [35, -18, 2.2, 2.2, 4.4], [35, -15.7, 2.2, 2.2, 2.2], [35, 17, 2.4, 2.4, 2.4], [33.8, 21.5, 2, 2, 2], [-35, 18, 2.2, 2.2, 4.4], [-35, 15.7, 2.2, 2.2, 2.2], [-35, -17, 2.4, 2.4, 2.4], [-33.8, -21.5, 2, 2, 2], [34, 34, 2.4, 2.4, 2.4], [-34, -34, 2.4, 2.4, 2.4], [-34, 34, 2, 2, 2], [34, -34, 2, 2, 2], [-6, 33, 4.6, 0.6, 1.25], [6, 33, 4.6, 0.6, 1.25], [-6, -33, 4.6, 0.6, 1.25], [6, -33, 4.6, 0.6, 1.25], [33, -6, 0.6, 4.6, 1.25], [33, 6, 0.6, 4.6, 1.25], [-33, -6, 0.6, 4.6, 1.25], [-33, 6, 0.6, 4.6, 1.25], [26, 35.5, 0.6, 4.6, 1.25], [-26, -35.5, 0.6, 4.6, 1.25], [35.5, 26, 4.6, 0.6, 1.25], [-35.5, -26, 4.6, 0.6, 1.25]]);});
+ load("propsExtension",false,function(m){decorAddSolids([[-18, 35, 2.2, 2.2, 4.4], [-15.7, 35, 2.2, 2.2, 2.2], [16, 35, 2.4, 2.4, 2.4], [20.5, 33.8, 2, 2, 2], [18, -35, 2.2, 2.2, 4.4], [15.7, -35, 2.2, 2.2, 2.2], [-16, -35, 2.4, 2.4, 2.4], [-20.5, -33.8, 2, 2, 2], [35, -18, 2.2, 2.2, 4.4], [35, -15.7, 2.2, 2.2, 2.2], [35, 17, 2.4, 2.4, 2.4], [33.8, 21.5, 2, 2, 2], [-35, 18, 2.2, 2.2, 4.4], [-35, 15.7, 2.2, 2.2, 2.2], [-35, -17, 2.4, 2.4, 2.4], [-33.8, -21.5, 2, 2, 2], [34, 34, 2.4, 2.4, 2.4], [-34, -34, 2.4, 2.4, 2.4], [-34, 34, 2, 2, 2], [34, -34, 2, 2, 2], [-6, 33, 4.6, 0.6, 1.25], [6, 33, 4.6, 0.6, 1.25], [-6, -33, 4.6, 0.6, 1.25], [6, -33, 4.6, 0.6, 1.25], [33, -6, 0.6, 4.6, 1.25], [33, 6, 0.6, 4.6, 1.25], [-33, -6, 0.6, 4.6, 1.25], [-33, 6, 0.6, 4.6, 1.25], [26, 35.5, 0.6, 4.6, 1.25], [-26, -35.5, 0.6, 4.6, 1.25], [35.5, 26, 4.6, 0.6, 1.25], [-35.5, -26, 4.6, 0.6, 1.25]]);});
 }
 
 /* ================= DÉMARRAGE ================= */
