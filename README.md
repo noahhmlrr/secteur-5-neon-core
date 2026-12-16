@@ -1,2 +1,2 @@
-# secteur-5-neon-core
-Secteur 5 — Neon Core, FPS multijoueur dans le navigateur
+FPS multijoueur dans le navigateur
+uniquement réalisé par Muse AI, en utilisant Blender par un agent en temps réel
